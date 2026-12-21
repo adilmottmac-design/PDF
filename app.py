@@ -7,7 +7,7 @@ How it works (the RAG pipeline):
   3. Turn every chunk into an embedding (sentence-transformers, all-MiniLM-L6-v2).
   4. Store the embeddings in a FAISS index for fast similarity search.
   5. For each question: find the top 4 closest chunks, then send them
-     plus the question to a Groq-hosted Llama model.
+     plus the question to a Groq-hosted model (you choose it in the sidebar).
   6. The model answers ONLY from those chunks and cites [Page X].
 """
 
@@ -26,7 +26,17 @@ CHUNK_SIZE = 800          # characters per chunk
 CHUNK_OVERLAP = 100       # characters shared between neighbouring chunks
 TOP_K = 4                 # how many chunks to retrieve per question
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
-GROQ_MODEL = "llama-3.1-8b-instant"
+
+# Models shown in the sidebar dropdown. The first one is the default.
+# Groq retires models from time to time. If one stops working, pick
+# "Other (type model name)" in the dropdown and type a current model ID
+# from https://console.groq.com/docs/models
+MODEL_OPTIONS = [
+    "openai/gpt-oss-20b",    # fast and cheap, good default
+    "openai/gpt-oss-120b",   # bigger and stronger, a bit slower
+]
+CUSTOM_MODEL_LABEL = "Other (type model name)"
+
 NOT_FOUND_MESSAGE = "I could not find this information in the uploaded document"
 
 SYSTEM_PROMPT = f"""You are a careful assistant that answers questions about an uploaded PDF.
@@ -132,14 +142,14 @@ def retrieve_chunks(question, index, chunks, k=TOP_K):
     return [chunks[i] for i in ids[0] if i != -1]
 
 
-def ask_groq(api_key, question, retrieved_chunks):
+def ask_groq(api_key, model_name, question, retrieved_chunks):
     """Send the retrieved context and the question to Groq and return the answer."""
     client = Groq(api_key=api_key)
     context = "\n\n".join(retrieved_chunks)
     user_message = f"Context:\n{context}\n\nQuestion: {question}"
 
     response = client.chat.completions.create(
-        model=GROQ_MODEL,
+        model=model_name,
         temperature=0.1,  # low temperature = focused, factual answers
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -158,7 +168,7 @@ def show_chunks(retrieved_chunks):
 
 
 # --------------------------------------------------------------------------
-# Sidebar: PDF upload and API key
+# Sidebar: PDF upload, API key and model choice
 # --------------------------------------------------------------------------
 with st.sidebar:
     st.header("⚙️ Setup")
@@ -181,6 +191,19 @@ with st.sidebar:
             type="password",
             help="Get a free key at console.groq.com",
         )
+
+    # Model picker: choose from the list, or type your own model ID
+    choice = st.selectbox(
+        "🤖 Groq model",
+        MODEL_OPTIONS + [CUSTOM_MODEL_LABEL],
+        help="You can switch models at any time, even in the middle of a chat.",
+    )
+    if choice == CUSTOM_MODEL_LABEL:
+        selected_model = st.text_input(
+            "Model ID", placeholder="for example: openai/gpt-oss-20b"
+        ).strip()
+    else:
+        selected_model = choice
 
     if st.button("🗑️ Clear chat"):
         st.session_state.messages = []
@@ -232,6 +255,8 @@ for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
         if message["role"] == "assistant" and message.get("chunks"):
+            if message.get("model"):
+                st.caption(f"Model: {message['model']}")
             show_chunks(message["chunks"])
 
 # --------------------------------------------------------------------------
@@ -249,19 +274,23 @@ if question:
         if not groq_api_key:
             st.warning("Please enter your GROQ_API_KEY in the sidebar.")
             st.stop()
+        if not selected_model:
+            st.warning("Please type a model ID in the sidebar.")
+            st.stop()
 
-        with st.spinner("Searching the document and thinking..."):
+        with st.spinner(f"Searching the document and asking {selected_model}..."):
             try:
                 retrieved = retrieve_chunks(question, index, chunks, k=TOP_K)
-                answer = ask_groq(groq_api_key, question, retrieved)
+                answer = ask_groq(groq_api_key, selected_model, question, retrieved)
             except Exception as error:
                 st.error(f"Something went wrong: {error}")
                 st.stop()
 
         st.markdown(answer)
+        st.caption(f"Model: {selected_model}")
         show_chunks(retrieved)
 
-    # Save the assistant reply (with its chunks) so it shows again on rerun
+    # Save the assistant reply (with its chunks and model) so it shows again on rerun
     st.session_state.messages.append(
-        {"role": "assistant", "content": answer, "chunks": retrieved}
+        {"role": "assistant", "content": answer, "chunks": retrieved, "model": selected_model}
     )
