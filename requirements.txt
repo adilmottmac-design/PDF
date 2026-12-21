@@ -1,5 +1,6 @@
 streamlit
 groq
 pypdf
+cryptography
 faiss-cpu
 sentence-transformers
