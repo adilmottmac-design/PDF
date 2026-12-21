@@ -3,4 +3,4 @@ groq
 pypdf
 cryptography
 faiss-cpu
-sentence-transformers
+sentence-transformer
